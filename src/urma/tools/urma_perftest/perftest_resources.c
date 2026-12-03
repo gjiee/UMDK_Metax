@@ -823,13 +823,10 @@ static int register_mem(perftest_context_t *ctx, perftest_config_t *cfg)
             goto free_memory;
         }
 
-        perftest_gpu_set_mode((perftest_gpu_mode_t)cfg->gpu_mode);
-        perftest_gpu_set_device_id(cfg->gpu_dev_id);
-
         fprintf(stderr,
             "%s: GPU variant cmd=%d gpu-mode=%s -> perftest_gpu_alloc_buffer\n",
             __func__, (int)cfg->cmd,
-            perftest_gpu_mode_name((perftest_gpu_mode_t)cfg->gpu_mode));
+            perftest_gpu_mode_name(cfg->gpu_mode));
     }
 
     for (i = 0; i < cfg->jettys; i++) {
@@ -914,13 +911,8 @@ static int register_mem(perftest_context_t *ctx, perftest_config_t *cfg)
     for (j = 0; j < cfg->jettys; j++) {
         if (j < seg_num) {
             seg_cfg.va = (uint64_t)ctx->local_buf[j];
-            /* Only PEERMEM/GDR register a real GPU VA; proxy registers host shadow. */
-            {
-                perftest_gpu_buffer_t *gbuf = (ctx->gpu_bufs != NULL && j < ctx->gpu_bufs_n)
-                    ? &ctx->gpu_bufs[j] : NULL;
-                bool truly_gpu = perftest_gpu_is_device_va(gbuf);
-                seg_cfg.is_gpu_seg = truly_gpu ? 1 : 0;
-            }
+            const perftest_gpu_buffer_t *gbuf = ctx->gpu_bufs != NULL ? &ctx->gpu_bufs[j] : NULL;
+            seg_cfg.is_gpu_seg = perftest_gpu_is_device_va(gbuf) ? 1 : 0;
             if (ctx->urma_ctx->dev->type == URMA_TRANSPORT_UB) {
                 seg_cfg.token_id = ctx->token_id[j];
             }
@@ -932,6 +924,21 @@ static int register_mem(perftest_context_t *ctx, perftest_config_t *cfg)
             (void)fprintf(stderr, "Failed to register seg: %u!\n", j);
             goto unregister_seg;
         }
+    }
+
+    /* Report each successful local segment once, even when jetties share it. */
+    for (j = 0; j < seg_num; j++) {
+        const perftest_gpu_buffer_t *gbuf = ctx->gpu_bufs != NULL ? &ctx->gpu_bufs[j] : NULL;
+        perftest_gpu_registration_t registration = perftest_gpu_describe_registration(gbuf);
+        perftest_gpu_mode_t requested_mode = gbuf != NULL ? cfg->gpu_mode : PERFTEST_GPU_MODE_NONE;
+        (void)fprintf(stderr, "%s: jetty=%u memory=%s vendor=%s mode=%s",
+            __func__, j, registration.device_va ? "gpu" : "host", registration.vendor,
+            perftest_gpu_mode_name(registration.mode));
+        if (requested_mode != registration.mode) {
+            (void)fprintf(stderr, " requested_mode=%s%s", perftest_gpu_mode_name(requested_mode),
+                registration.mode == PERFTEST_GPU_MODE_NONE ? " fallback=memalign" : "");
+        }
+        (void)fputc('\n', stderr);
     }
 
     return 0;

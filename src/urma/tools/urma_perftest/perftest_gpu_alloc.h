@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) Huawei Technologies Co., Ltd. 2024-2026. All rights reserved.
  *
- * GPU buffer alloc for *_gpu perftest commands, selected by --gpu-mode:
- *   none | proxy | proxy_pure | peermem | direct(dma-buf) | metax, with memalign fallback.
+ * GPU buffer allocation for *_gpu perftest commands.
+ * --gpu-mode selects the memory path; --gpu-runtime selects the GPU runtime.
  *
  * proxy      : host shadow + GPU; BW/LAT timed path includes staging
  *              (WRITE D2H before post, READ H2D after CQE, LAT both).
@@ -27,8 +27,15 @@ typedef enum perftest_gpu_mode {
     PERFTEST_GPU_MODE_PEERMEM    = 2,
     PERFTEST_GPU_MODE_DIRECT     = 3,
     PERFTEST_GPU_MODE_PROXY_PURE = 4,
-    PERFTEST_GPU_MODE_METAX      = 5, /* MetaX MACA mcMalloc + kernel gpu_vendor=metax */
+    PERFTEST_GPU_MODE_METAX      = 5, /* Legacy alias for peermem with MACA. */
+    PERFTEST_GPU_MODE_DMABUF     = 6,
 } perftest_gpu_mode_t;
+
+typedef enum perftest_gpu_runtime {
+    PERFTEST_GPU_RUNTIME_AUTO = 0,
+    PERFTEST_GPU_RUNTIME_CUDA,
+    PERFTEST_GPU_RUNTIME_MACA,
+} perftest_gpu_runtime_t;
 
 typedef enum perftest_gpu_alloc_strategy {
     PERFTEST_GPU_ALLOC_NONE       = 0,
@@ -51,19 +58,26 @@ typedef struct perftest_gpu_buffer {
     size_t                         bar_map_size;
     unsigned long                  bar_mh;
     perftest_gpu_alloc_strategy_t  strategy;
+    perftest_gpu_runtime_t         runtime;
 } perftest_gpu_buffer_t;
+
+typedef struct perftest_gpu_registration {
+    bool device_va;
+    const char *vendor;
+    perftest_gpu_mode_t mode;
+} perftest_gpu_registration_t;
 
 int  perftest_gpu_alloc_buffer(size_t size, size_t alignment,
                                perftest_gpu_buffer_t *out);
 void perftest_gpu_free_buffer(perftest_gpu_buffer_t *buf);
 
-void                perftest_gpu_set_mode(perftest_gpu_mode_t m);
-void                perftest_gpu_set_device_id(int dev_id);
-int                 perftest_gpu_get_device_id(void);
-perftest_gpu_mode_t perftest_gpu_get_mode(void);
+int                 perftest_gpu_configure(perftest_gpu_mode_t mode, perftest_gpu_runtime_t runtime,
+                                          int dev_id);
 const char         *perftest_gpu_mode_name(perftest_gpu_mode_t m);
 int                 perftest_gpu_mode_from_string(const char *s,
                                                   perftest_gpu_mode_t *out);
+int                 perftest_gpu_runtime_from_string(const char *s,
+                                                     perftest_gpu_runtime_t *out);
 
 /* True only for --gpu-mode=proxy (not proxy_pure). */
 bool perftest_gpu_proxy_stages(void);
@@ -76,6 +90,7 @@ int  perftest_gpu_stage_to_nic_range(perftest_gpu_buffer_t *buf,
                                      size_t off, size_t len);
 
 bool  perftest_gpu_is_device_va(const perftest_gpu_buffer_t *buf);
+perftest_gpu_registration_t perftest_gpu_describe_registration(const perftest_gpu_buffer_t *buf);
 bool  perftest_gpu_has_bar_map(const perftest_gpu_buffer_t *buf);
 void *perftest_gpu_bar_from_gpu(const perftest_gpu_buffer_t *buf, void *gpu_va);
 bool  perftest_gpu_needs_cpu_flag(const perftest_gpu_buffer_t *buf);

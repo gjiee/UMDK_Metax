@@ -194,6 +194,13 @@ int main(int argc, char *argv[])
         goto clean_cfg;
     }
 
+    if (perftest_cmd_is_gpu(cfg.cmd) || cfg.gpu_mode == PERFTEST_GPU_MODE_DMABUF) {
+        ret = perftest_gpu_configure(cfg.gpu_mode, cfg.gpu_runtime, cfg.gpu_dev_id);
+        if (ret != 0) {
+            goto clean_cfg;
+        }
+    }
+
     // Establish connection between client and server
     ret = establish_connection(&cfg);
     if (ret != 0) {

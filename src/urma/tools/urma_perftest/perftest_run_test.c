@@ -2225,12 +2225,6 @@ static int run_once_bw(perftest_context_t *ctx, perftest_config_t *cfg)
         return -1;
     }
 
-    if (perftest_gpu_proxy_stages() && perftest_cuda_set_current_ctx() != 0) {
-        (void)fprintf(stderr, "Failed to set CUDA ctx for proxy BW staging\n");
-        free(cr);
-        return -1;
-    }
-
     if (cfg->time_type.bs.duration == 1) {
         update_duration_state(ctx, cfg);
     }
@@ -2689,12 +2683,6 @@ static int run_once_bi_bw(perftest_context_t *ctx, perftest_config_t *cfg)
     }
     for (uint32_t i = 0; i < jettys; i++) {
         posted_per_jetty[i] = (uint32_t)run_ctx->rposted;
-    }
-
-    if (perftest_gpu_proxy_stages() && perftest_cuda_set_current_ctx() != 0) {
-        (void)fprintf(stderr, "Failed to set CUDA ctx for proxy BW staging\n");
-        ret = -1;
-        goto cleaning;
     }
 
     if (cfg->no_peak) {
@@ -3171,15 +3159,6 @@ static int run_once_bw_infinite(perftest_context_t *ctx, perftest_config_t *cfg)
     }
     cfg->iters = 0;
     cfg->last_iters = 0;
-
-    if (perftest_gpu_proxy_stages() && perftest_cuda_set_current_ctx() != 0) {
-        (void)fprintf(stderr, "Failed to set CUDA ctx for proxy BW staging\n");
-        g_perftest_ctx->infinite_print = false;
-        (void)pthread_join(print_thread, NULL);
-        free(cr);
-        free(scnt_for_jetty);
-        return -1;
-    }
 
     if (cfg->time_type.bs.duration == 1) {
         update_duration_state(ctx, cfg);

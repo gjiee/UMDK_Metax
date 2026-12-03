@@ -14,6 +14,7 @@
 #include <string.h>
 #include <errno.h>
 #include <getopt.h>
+#include <limits.h>
 #include <unistd.h>
 #include <linux/limits.h>
 
@@ -196,19 +197,19 @@ default: disable.\n");
     (void)printf("  --stdout                    Print logs to console.\n");
     (void)printf("  --aggr_mode                 Set bond device aggregation mode, support: standalone, \
  active_backup, balance, default: disable\n");
-    (void)printf("  --gpu-mode={proxy|proxy_pure|peermem|direct|metax}\n");
-    (void)printf("                              Select GPU memory allocation for *_gpu commands.\n");
-    (void)printf("                              Default (flag absent) = memalign.\n");
-    (void)printf("                                proxy      : host shadow + GPU; BW/LAT timed path\n");
-    (void)printf("                                             includes staging (WRITE: D2H before\n");
-    (void)printf("                                             post; READ: H2D after CQE; LAT: both).\n");
-    (void)printf("                                proxy_pure : same alloc as proxy; no staging in\n");
-    (void)printf("                                             BW/LAT (NIC-on-shadow only).\n");
-    (void)printf("                                peermem    : cuMemAlloc GPU VA + peermem pin.\n");
-    (void)printf("                                direct     : cuMemAlloc + dma-buf fd export.\n");
-    (void)printf("                                metax      : MACA mcMalloc GPU VA; kernel pins\n");
-    (void)printf("                                             via udma.ko gpu_vendor=metax.\n");
-    (void)printf("  --use_metax[=dev]           Same as --gpu-mode=metax; optional GPU ordinal.\n");
+    (void)printf("  --gpu-mode={none|proxy|proxy_pure|peermem|dmabuf}\n");
+    (void)printf("                              Buffer path for *_gpu commands (default: none).\n");
+    (void)printf("                                none       - host memory.\n");
+    (void)printf("                                proxy      - CUDA + host shadow with timed staging.\n");
+    (void)printf("                                proxy_pure - CUDA + host shadow without timed staging.\n");
+    (void)printf("                                peermem    - GPU VA registration via CUDA or MACA.\n");
+    (void)printf("                                dmabuf     - reserved for DMA-BUF FD registration.\n");
+    (void)printf("  --gpu-runtime={auto|cuda|maca}\n");
+    (void)printf("                              Auto selects the only visible GPU runtime for peermem.\n");
+    (void)printf("  --gpu-device=<N>            GPU ordinal within that runtime (default: 0).\n");
+    (void)printf("  --gpu-mode=metax            Legacy alias for peermem with MACA.\n");
+    (void)printf("  --use_metax[=dev]           Legacy MetaX alias with optional GPU ordinal.\n");
+    (void)printf("  --gpu-mode=direct           Legacy CUDA FD export with GPU VA registration.\n");
 }
 
 static perftest_cmd_type_t parse_command(const char *argv1)
@@ -393,8 +394,8 @@ static void init_cfg(perftest_config_t *cfg)
 
     cfg->enable_write_dirty = false;
     cfg->write_dirty_period = PERFTEST_WRITE_DIRTY_PERIOD;
-    /* GPU 模式默认 NONE = memalign (与原 read_lat / write_lat 等价). */
-    cfg->gpu_mode = (int)PERFTEST_GPU_MODE_NONE;
+    cfg->gpu_mode = PERFTEST_GPU_MODE_NONE;
+    cfg->gpu_runtime = PERFTEST_GPU_RUNTIME_AUTO;
     cfg->gpu_dev_id = 0;
     cfg->pair_flag = false;
     cfg->enable_async_import = false;
@@ -535,6 +536,19 @@ int str_to_ip(const char *str_ip, perftest_net_addr_t *ip)
     return -EINVAL;
 }
 
+static int parse_gpu_device(const char *option, const char *arg, int base, int *dev_id)
+{
+    char *end;
+    errno = 0;
+    long device = strtol(arg, &end, base);
+    if (arg[0] < '0' || arg[0] > '9' || errno != 0 || *end != '\0' || device > INT_MAX) {
+        (void)fprintf(stderr, "Invalid %s=%s (expected a nonnegative GPU ordinal)\n", option, arg);
+        return -1;
+    }
+    *dev_id = (int)device;
+    return 0;
+}
+
 int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
 {
     uint32_t offset;
@@ -634,8 +648,9 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
         {"bind_ip",       required_argument, NULL, PERFTEST_OPT_BIND_IP},
         {"aggr_mode",     required_argument, NULL, PERFTEST_OPT_AGGR_MODE },
         {"stdout",        no_argument,       NULL, PERFTEST_OPT_STDOUT },
-        /* --gpu-mode={proxy|peermem|direct|metax}; 缺省 = memalign (= NONE). */
         {"gpu-mode",      required_argument, NULL, PERFTEST_OPT_GPU_MODE },
+        {"gpu-runtime",   required_argument, NULL, PERFTEST_OPT_GPU_RUNTIME },
+        {"gpu-device",    required_argument, NULL, PERFTEST_OPT_GPU_DEVICE },
         {"use_metax",     optional_argument, NULL, PERFTEST_OPT_USE_METAX },
         {NULL,            no_argument,       NULL, '\0'}
     };
@@ -995,37 +1010,33 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
             case PERFTEST_OPT_STDOUT: 
                 cfg->enable_stdout = true; 
                 break;
-            case PERFTEST_OPT_GPU_MODE: {
-                perftest_gpu_mode_t m;
-                if (perftest_gpu_mode_from_string(optarg, &m) != 0) {
+            case PERFTEST_OPT_GPU_MODE:
+                if (perftest_gpu_mode_from_string(optarg, &cfg->gpu_mode) != 0) {
                     (void)fprintf(stderr,
                         "Invalid --gpu-mode=%s "
-                        "(expected: proxy|proxy_pure|peermem|direct|metax)\n",
+                        "(expected: none|proxy|proxy_pure|peermem|dmabuf|direct|metax)\n",
                         optarg);
                     return -1;
                 }
-                cfg->gpu_mode = (int)m;
                 break;
-            }
-            case PERFTEST_OPT_USE_METAX: {
-                unsigned long dev = 0;
-
-                cfg->gpu_mode = (int)PERFTEST_GPU_MODE_METAX;
-                cfg->gpu_dev_id = 0;
-                if (optarg != NULL && optarg[0] != '\0') {
-                    char *end = NULL;
-
-                    errno = 0;
-                    dev = strtoul(optarg, &end, 0);
-                    if (errno != 0 || end == optarg || (end != NULL && *end != '\0') ||
-                        dev > 64UL) {
-                        (void)fprintf(stderr, "Invalid --use_metax=%s\n", optarg);
-                        return -1;
-                    }
-                    cfg->gpu_dev_id = (int)dev;
+            case PERFTEST_OPT_GPU_RUNTIME:
+                if (perftest_gpu_runtime_from_string(optarg, &cfg->gpu_runtime) != 0) {
+                    (void)fprintf(stderr, "Invalid --gpu-runtime=%s (expected: auto|cuda|maca)\n", optarg);
+                    return -1;
                 }
                 break;
-            }
+            case PERFTEST_OPT_GPU_DEVICE:
+                if (parse_gpu_device("--gpu-device", optarg, 10, &cfg->gpu_dev_id) != 0) {
+                    return -1;
+                }
+                break;
+            case PERFTEST_OPT_USE_METAX:
+                cfg->gpu_mode = PERFTEST_GPU_MODE_METAX;
+                if (optarg != NULL && optarg[0] != '\0' &&
+                    parse_gpu_device("--use_metax", optarg, 0, &cfg->gpu_dev_id) != 0) {
+                    return -1;
+                }
+                break;
             default:
                 usage(argv[0]);
                 return -1;

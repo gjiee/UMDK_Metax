@@ -8,6 +8,7 @@
 #ifndef PERFTEST_CUDA_LOADER_H
 #define PERFTEST_CUDA_LOADER_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -20,6 +21,7 @@ int perftest_cuda_set_current_ctx(void);
 int  perftest_cuda_loader_init(void);
 void perftest_cuda_loader_fini(void);
 int  perftest_cuda_is_loaded(void);
+bool perftest_cuda_has_device(void);
 
 int  perftest_cuda_ctx_create(int dev_id);
 void perftest_cuda_ctx_destroy(void);

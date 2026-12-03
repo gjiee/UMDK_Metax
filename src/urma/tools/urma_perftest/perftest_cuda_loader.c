@@ -35,6 +35,7 @@ typedef uint64_t CUdeviceptr;
  */
 typedef int      CUpointer_attribute;
 #define CUDA_SUCCESS                                 0
+#define NVIDIA_PCI_VENDOR_ID                         0x10de
 #define CU_CTX_MAP_HOST                              0x08
 #define CU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD          0x1
 /*
@@ -60,6 +61,7 @@ typedef CUresult (*pfn_cuDriverGetVersion)(int *driverVersion);
 typedef CUresult (*pfn_cuDeviceGet)(CUdevice *device, int ordinal);
 typedef CUresult (*pfn_cuDeviceGetCount)(int *count);
 typedef CUresult (*pfn_cuDeviceGetName)(char *name, int len, CUdevice dev);
+typedef CUresult (*pfn_cuDeviceGetPCIBusId)(char *pci_bus_id, int len, CUdevice dev);
 typedef CUresult (*pfn_cuCtxCreate)(CUcontext *pctx, unsigned int flags, CUdevice dev);
 typedef CUresult (*pfn_cuCtxDestroy)(CUcontext ctx);
 typedef CUresult (*pfn_cuCtxSetCurrent)(CUcontext ctx);
@@ -87,6 +89,7 @@ typedef CUresult (*pfn_cuGetErrorString)(CUresult error, const char **pStr);
 /* ---- 全局状态 ---- */
 static int        g_loaded;
 static int        g_ctx_owned;
+static int        g_ctx_device;
 static void      *g_libcuda;
 static CUcontext  g_ctx;
 
@@ -386,6 +389,68 @@ static void dump_cuda_ptr(const char *name, void *p)
 
 
 /* ---- context ---- */
+static unsigned int cuda_device_pci_vendor(void *lib, CUdevice dev)
+{
+    pfn_cuDeviceGetPCIBusId get_bus_id = (pfn_cuDeviceGetPCIBusId)dlsym(lib, "cuDeviceGetPCIBusId");
+    char bus_id[32] = {0};
+    char vendor_path[80];
+    unsigned int domain, bus, slot, function, vendor;
+
+    if (get_bus_id == NULL || get_bus_id(bus_id, sizeof(bus_id), dev) != CUDA_SUCCESS ||
+        sscanf(bus_id, "%x:%x:%x.%x", &domain, &bus, &slot, &function) != 4) {
+        return 0;
+    }
+    snprintf(vendor_path, sizeof(vendor_path), "/sys/bus/pci/devices/%04x:%02x:%02x.%x/vendor",
+             domain, bus, slot, function);
+    FILE *file = fopen(vendor_path, "r");
+    if (file == NULL) {
+        return 0;
+    }
+    int read_count = fscanf(file, "%x", &vendor);
+    fclose(file);
+    return read_count == 1 ? vendor : 0;
+}
+
+static bool cuda_device_matches_vendor(void *lib, CUdevice dev)
+{
+    unsigned int vendor = cuda_device_pci_vendor(lib, dev);
+    if (vendor != 0) {
+        return vendor == NVIDIA_PCI_VENDOR_ID;
+    }
+
+    /* A MACA CUDA shim can expose MetaX device names in containers without PCI sysfs. */
+    pfn_cuDeviceGetName get_name = (pfn_cuDeviceGetName)dlsym(lib, "cuDeviceGetName");
+    char name[128] = {0};
+    return get_name == NULL || get_name(name, sizeof(name), dev) != CUDA_SUCCESS ||
+        strcasestr(name, "metax") == NULL;
+}
+
+bool perftest_cuda_has_device(void)
+{
+    /* Probe with a local handle so the copy path sees only the chosen loader. */
+    void *lib = dlopen("libcuda.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (lib == NULL) {
+        return false;
+    }
+    pfn_cuInit init = (pfn_cuInit)dlsym(lib, "cuInit");
+    pfn_cuDeviceGetCount get_count = (pfn_cuDeviceGetCount)dlsym(lib, "cuDeviceGetCount");
+    pfn_cuDeviceGet get_device = (pfn_cuDeviceGet)dlsym(lib, "cuDeviceGet");
+    int count = 0;
+    bool found = false;
+    if (init != NULL && get_count != NULL && get_device != NULL &&
+        init(0) == CUDA_SUCCESS && get_count(&count) == CUDA_SUCCESS) {
+        for (int i = 0; i < count; i++) {
+            CUdevice dev;
+            if (get_device(&dev, i) == CUDA_SUCCESS && cuda_device_matches_vendor(lib, dev)) {
+                found = true;
+                break;
+            }
+        }
+    }
+    dlclose(lib);
+    return found;
+}
+
 int perftest_cuda_ctx_create(int dev_id)
 {
     CUresult rc;
@@ -398,6 +463,10 @@ int perftest_cuda_ctx_create(int dev_id)
         return -1;
     }
     if (g_ctx_owned) {
+        if (g_ctx_device != dev_id) {
+            CL_LOG("context already initialized for device %d, requested %d", g_ctx_device, dev_id);
+            return -1;
+        }
         CL_LOG("ctx already created (id=%d), reusing", dev_id);
         return 0;
     }
@@ -414,6 +483,10 @@ int perftest_cuda_ctx_create(int dev_id)
     }
     rc = g_cuDeviceGet(&cu_dev, dev_id);
     if (rc != CUDA_SUCCESS) { CL_LOG("cuDeviceGet -> %d", (int)rc); return -1; }
+    if (!cuda_device_matches_vendor(g_libcuda, cu_dev)) {
+        CL_LOG("CUDA backend requires an NVIDIA device (ordinal %d)", dev_id);
+        return -1;
+    }
 
     name[0] = '\0';
     g_cuDeviceGetName(name, sizeof(name), cu_dev);
@@ -421,8 +494,14 @@ int perftest_cuda_ctx_create(int dev_id)
     rc = g_cuCtxCreate(&g_ctx, CU_CTX_MAP_HOST, cu_dev);
     if (rc != CUDA_SUCCESS) { CL_LOG("cuCtxCreate -> %d", (int)rc); return -1; }
     rc = g_cuCtxSetCurrent(g_ctx);
-    if (rc != CUDA_SUCCESS) { CL_LOG("cuCtxSetCurrent -> %d", (int)rc); return -1; }
+    if (rc != CUDA_SUCCESS) {
+        CL_LOG("cuCtxSetCurrent -> %d", (int)rc);
+        g_cuCtxDestroy(g_ctx);
+        g_ctx = NULL;
+        return -1;
+    }
 
+    g_ctx_device = dev_id;
     g_ctx_owned = 1;
     CL_LOG("ok: dev_id=%d name=\"%s\"", dev_id, name);
     return 0;

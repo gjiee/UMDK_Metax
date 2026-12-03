@@ -198,6 +198,19 @@ int perftest_metax_is_loaded(void)
     return g_loaded;
 }
 
+bool perftest_metax_has_device(void)
+{
+    void *lib = open_mcruntime();
+    if (lib == NULL) {
+        return false;
+    }
+    pfn_mcGetDeviceCount get_count = (pfn_mcGetDeviceCount)dlsym(lib, "mcGetDeviceCount");
+    int count = 0;
+    bool found = get_count != NULL && get_count(&count) == MC_SUCCESS && count > 0;
+    dlclose(lib);
+    return found;
+}
+
 int perftest_metax_set_device(int dev_id)
 {
     mcError_t err;
