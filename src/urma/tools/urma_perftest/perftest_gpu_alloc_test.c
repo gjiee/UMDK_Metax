@@ -145,15 +145,12 @@ int main(int argc, char **argv)
              0,
              PERFTEST_GPU_ALLOC_MEMALIGN);
 
-    /*
-     * mode=METAX without MACA runtime -> memalign.
-     */
-    EXPECT(perftest_gpu_configure(PERFTEST_GPU_MODE_METAX, PERFTEST_GPU_RUNTIME_AUTO, 0) == 0,
-           "legacy MetaX mode selects MACA PeerMem");
-    run_case("mode=METAX (no libmcruntime) -> memalign fallback",
+    EXPECT(perftest_gpu_configure(PERFTEST_GPU_MODE_PEERMEM, PERFTEST_GPU_RUNTIME_MACA, 0) == 0,
+           "explicit MACA PeerMem");
+    run_case("MACA PeerMem (no libmcruntime) -> memalign fallback",
              0,
              PERFTEST_GPU_ALLOC_MEMALIGN);
-    run_case("mode=METAX + force METAX fail -> memalign",
+    run_case("MACA PeerMem with forced allocation failure -> memalign",
              1u << PERFTEST_GPU_ALLOC_METAX,
              PERFTEST_GPU_ALLOC_MEMALIGN);
 
@@ -161,8 +158,6 @@ int main(int argc, char **argv)
            errno == EOPNOTSUPP, "DMA-BUF should fail until Segment FD import is implemented");
     EXPECT(perftest_gpu_configure(PERFTEST_GPU_MODE_DMABUF, PERFTEST_GPU_RUNTIME_MACA, 0) != 0 &&
            errno == EOPNOTSUPP, "MACA DMA-BUF should fail before allocation as well");
-    EXPECT(perftest_gpu_configure(PERFTEST_GPU_MODE_METAX, PERFTEST_GPU_RUNTIME_CUDA, 0) != 0,
-           "MetaX alias cannot select the CUDA backend");
     EXPECT(perftest_gpu_configure(PERFTEST_GPU_MODE_PROXY, PERFTEST_GPU_RUNTIME_MACA, 0) != 0,
            "legacy CUDA proxy cannot select the MACA backend");
 
@@ -191,8 +186,8 @@ int main(int argc, char **argv)
                m == PERFTEST_GPU_MODE_PEERMEM, "from_string peermem");
         EXPECT(perftest_gpu_mode_from_string("direct",  &m) == 0 &&
                m == PERFTEST_GPU_MODE_DIRECT, "from_string direct");
-        EXPECT(perftest_gpu_mode_from_string("metax",   &m) == 0 &&
-               m == PERFTEST_GPU_MODE_METAX, "from_string metax");
+        EXPECT(perftest_gpu_mode_from_string("metax", &m) != 0,
+               "retired MetaX mode must be rejected");
         EXPECT(perftest_gpu_mode_from_string("dmabuf", &m) == 0 &&
                strcmp(perftest_gpu_mode_name(m), "dmabuf") == 0,
                "DMA-BUF requests have a distinct command-line mode");

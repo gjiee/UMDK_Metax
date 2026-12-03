@@ -13,9 +13,10 @@ insmod udma_metax_p2p_bridge.ko
 ## perftest
 
 ```bash
-urma_perftest write_bw_gpu --gpu-mode=metax -d <ub_dev>
-urma_perftest write_bw_gpu --use_metax=0    -d <ub_dev>
+urma_perftest write_bw_gpu --gpu-mode=peermem --gpu-runtime=maca --gpu-device=0 -d <ub_dev>
 ```
+
+`--gpu-device` 默认是 0。仅 MACA 有可见设备时，可以省略 `--gpu-runtime=maca`。
 
 - `mcSetDevice` + `mcMalloc`（`dlopen libmcruntime.so`，编译不链 MACA）
 - 长度按 4KB 向上对齐，对应内核 MetaX `PAGE_SIZE` 对齐（NVIDIA peermem 仍是 64KB）
@@ -40,7 +41,7 @@ make urma_perftest -j
 strings bin/urma_perftest | grep -E "gdr-verify|test GDR write|GPU_RECV_UNWRITTEN"
 ```
 
-跑 `write_lat_gpu --gpu-mode=metax` 时 stderr 应出现：
+执行 `write_lat_gpu --gpu-mode=peermem --gpu-runtime=maca` 时，可在 stderr 中查看以下校验结果。
 
 - `[gdr-verify] PERFTEST_ENABLE_GPU_DEBUG=1`
 - `GPU planted "test GDR write"` / `GPU recv prefilled with "GPU_RECV_UNWRITTEN"`

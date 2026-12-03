@@ -207,8 +207,6 @@ default: disable.\n");
     (void)printf("  --gpu-runtime={auto|cuda|maca}\n");
     (void)printf("                              Auto selects the only visible GPU runtime for peermem.\n");
     (void)printf("  --gpu-device=<N>            GPU ordinal within that runtime (default: 0).\n");
-    (void)printf("  --gpu-mode=metax            Legacy alias for peermem with MACA.\n");
-    (void)printf("  --use_metax[=dev]           Legacy MetaX alias with optional GPU ordinal.\n");
     (void)printf("  --gpu-mode=direct           Legacy CUDA FD export with GPU VA registration.\n");
 }
 
@@ -536,13 +534,13 @@ int str_to_ip(const char *str_ip, perftest_net_addr_t *ip)
     return -EINVAL;
 }
 
-static int parse_gpu_device(const char *option, const char *arg, int base, int *dev_id)
+static int parse_gpu_device(const char *arg, int *dev_id)
 {
     char *end;
     errno = 0;
-    long device = strtol(arg, &end, base);
+    long device = strtol(arg, &end, 10);
     if (arg[0] < '0' || arg[0] > '9' || errno != 0 || *end != '\0' || device > INT_MAX) {
-        (void)fprintf(stderr, "Invalid %s=%s (expected a nonnegative GPU ordinal)\n", option, arg);
+        (void)fprintf(stderr, "Invalid --gpu-device=%s (expected a nonnegative GPU ordinal)\n", arg);
         return -1;
     }
     *dev_id = (int)device;
@@ -651,7 +649,6 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
         {"gpu-mode",      required_argument, NULL, PERFTEST_OPT_GPU_MODE },
         {"gpu-runtime",   required_argument, NULL, PERFTEST_OPT_GPU_RUNTIME },
         {"gpu-device",    required_argument, NULL, PERFTEST_OPT_GPU_DEVICE },
-        {"use_metax",     optional_argument, NULL, PERFTEST_OPT_USE_METAX },
         {NULL,            no_argument,       NULL, '\0'}
     };
 
@@ -1014,7 +1011,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                 if (perftest_gpu_mode_from_string(optarg, &cfg->gpu_mode) != 0) {
                     (void)fprintf(stderr,
                         "Invalid --gpu-mode=%s "
-                        "(expected: none|proxy|proxy_pure|peermem|dmabuf|direct|metax)\n",
+                        "(expected: none|proxy|proxy_pure|peermem|dmabuf|direct)\n",
                         optarg);
                     return -1;
                 }
@@ -1026,14 +1023,7 @@ int perftest_parse_args(int argc, char *argv[], perftest_config_t *cfg)
                 }
                 break;
             case PERFTEST_OPT_GPU_DEVICE:
-                if (parse_gpu_device("--gpu-device", optarg, 10, &cfg->gpu_dev_id) != 0) {
-                    return -1;
-                }
-                break;
-            case PERFTEST_OPT_USE_METAX:
-                cfg->gpu_mode = PERFTEST_GPU_MODE_METAX;
-                if (optarg != NULL && optarg[0] != '\0' &&
-                    parse_gpu_device("--use_metax", optarg, 0, &cfg->gpu_dev_id) != 0) {
+                if (parse_gpu_device(optarg, &cfg->gpu_dev_id) != 0) {
                     return -1;
                 }
                 break;

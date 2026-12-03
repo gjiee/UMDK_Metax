@@ -27,8 +27,7 @@ typedef enum perftest_gpu_mode {
     PERFTEST_GPU_MODE_PEERMEM    = 2,
     PERFTEST_GPU_MODE_DIRECT     = 3,
     PERFTEST_GPU_MODE_PROXY_PURE = 4,
-    PERFTEST_GPU_MODE_METAX      = 5, /* Legacy alias for peermem with MACA. */
-    PERFTEST_GPU_MODE_DMABUF     = 6,
+    PERFTEST_GPU_MODE_DMABUF     = 5,
 } perftest_gpu_mode_t;
 
 typedef enum perftest_gpu_runtime {

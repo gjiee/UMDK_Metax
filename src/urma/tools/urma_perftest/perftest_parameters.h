@@ -211,8 +211,6 @@ enum perftest_opts {
     PERFTEST_OPT_GPU_MODE,
     PERFTEST_OPT_GPU_RUNTIME,
     PERFTEST_OPT_GPU_DEVICE,
-    /* Alias for --gpu-mode=metax, optional device ordinal. */
-    PERFTEST_OPT_USE_METAX,
     /* Split -s into consecutive WQEs of this payload (write/read BW). */
     PERFTEST_OPT_WR_SPLIT,
 };

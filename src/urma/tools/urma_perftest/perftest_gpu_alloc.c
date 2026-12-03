@@ -119,7 +119,6 @@ static const char *const g_mode_names[] = {
     [PERFTEST_GPU_MODE_PROXY_PURE] = "proxy_pure",
     [PERFTEST_GPU_MODE_PEERMEM] = "peermem",
     [PERFTEST_GPU_MODE_DIRECT] = "direct",
-    [PERFTEST_GPU_MODE_METAX] = "metax",
     [PERFTEST_GPU_MODE_DMABUF] = "dmabuf",
 };
 
@@ -479,16 +478,8 @@ int perftest_gpu_configure(perftest_gpu_mode_t mode, perftest_gpu_runtime_t runt
         return -1;
     }
 
-    if (mode == PERFTEST_GPU_MODE_METAX) {
-        if (runtime != PERFTEST_GPU_RUNTIME_AUTO && runtime != PERFTEST_GPU_RUNTIME_MACA) {
-            GA_LOG("--gpu-mode=metax and --use_metax require --gpu-runtime=maca");
-            errno = EINVAL;
-            return -1;
-        }
-        mode = PERFTEST_GPU_MODE_PEERMEM;
-        runtime = PERFTEST_GPU_RUNTIME_MACA;
-    } else if (mode == PERFTEST_GPU_MODE_PROXY || mode == PERFTEST_GPU_MODE_PROXY_PURE ||
-               mode == PERFTEST_GPU_MODE_DIRECT) {
+    if (mode == PERFTEST_GPU_MODE_PROXY || mode == PERFTEST_GPU_MODE_PROXY_PURE ||
+        mode == PERFTEST_GPU_MODE_DIRECT) {
         if (runtime != PERFTEST_GPU_RUNTIME_AUTO && runtime != PERFTEST_GPU_RUNTIME_CUDA) {
             GA_LOG("--gpu-mode=%s requires --gpu-runtime=cuda", perftest_gpu_mode_name(mode));
             errno = EINVAL;
