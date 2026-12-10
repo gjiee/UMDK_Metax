@@ -51,8 +51,10 @@ static int urma_tlv_ioctl(int ioctl_fd, urma_cmd_t cmd, urma_cmd_attr_t *args, u
      };
     int ret = ioctl(ioctl_fd, URMA_CMD, &hdr);
     if (ret != 0) {
+        int saved_errno = errno;
         URMA_LOG_ERR("ioctl failed, ret=%d, errno=%d, cmd=%u, kdrv_err=%d.\n",
-            ret, errno, hdr.command, (int)(errno == URMA_KERNEL_DRV_ERRNO));
+            ret, saved_errno, hdr.command, (int)(saved_errno == URMA_KERNEL_DRV_ERRNO));
+        errno = saved_errno;
     }
     return ret;
 }

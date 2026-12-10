@@ -259,9 +259,11 @@ int urma_cmd_register_seg(urma_context_t *ctx, urma_target_seg_t *tseg, urma_seg
     arg.in.flag = cfg->flag.value;
     urma_cmd_set_udrv_priv(&arg.udata, udata);
 
-    ret = urma_ioctl_register_seg(ctx->dev_fd, &arg);//HERE FAILED
+    ret = urma_ioctl_register_seg(ctx->dev_fd, &arg);
     if (ret != 0) {
-        URMA_LOG_ERR("ioctl failed in urma_cmd_register_seg, ret=%d, errno=%d.\n", ret, errno);
+        int saved_errno = errno;
+        URMA_LOG_ERR("ioctl failed in urma_cmd_register_seg, ret=%d, errno=%d.\n", ret, saved_errno);
+        errno = saved_errno;
         return ret;
     }
 

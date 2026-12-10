@@ -8,12 +8,13 @@
  */
 
 #include "udma_u_ops.h"
+#include "udma_u_segment.h"
 
 static __attribute__((constructor)) void urma_provider_ub_init(void)
 {
 	int ret;
 
-	ret = urma_register_provider_ops(&g_udma_provider_ops);
+	ret = urma_register_provider_ops_dmabuf(&g_udma_provider_ops, udma_u_register_seg_dmabuf);
 	if (ret)
 		UDMA_LOG_ERR("Provider UB register ops failed(%d).\n", ret);
 	return;

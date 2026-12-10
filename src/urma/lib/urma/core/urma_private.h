@@ -22,6 +22,7 @@
 
 typedef struct urma_driver {
     struct urma_provider_ops *ops;
+    urma_register_seg_dmabuf_cb_t register_seg_dmabuf;
     struct ub_list node; /* Add to driver list */
 } urma_driver_t;
 

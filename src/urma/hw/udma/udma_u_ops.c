@@ -160,6 +160,7 @@ static void udma_u_init_context(struct udma_u_context *udma_ctx,
 	udma_ctx->sq_reserved = resp->sq_reserved;
 	udma_ctx->hugepage_enable = resp->hugepage_enable;
 	udma_ctx->sva_sep_mode_en = resp->sva_sep_mode_en;
+	udma_ctx->dmabuf_reg_v1 = resp->sva_sep_mode_en && resp->rsv1 == UDMA_DMABUF_REG_V1;
 }
 
 static int udma_u_reserved_sq(struct udma_u_context *udma_ctx, struct udma_create_ctx_resp *resp)

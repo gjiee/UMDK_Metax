@@ -101,7 +101,8 @@ static int urma_open_provider(const char file[URMA_MAX_LIB_PATH])
 }
 #endif
 
-int urma_register_provider_ops(urma_provider_ops_t *provider_ops)
+int urma_register_provider_ops_dmabuf(urma_provider_ops_t *provider_ops,
+    urma_register_seg_dmabuf_cb_t register_seg_dmabuf)
 {
     if (provider_ops == NULL || provider_ops->name == NULL) {
         URMA_LOG_ERR("Invalid parameter.\n");
@@ -112,9 +113,15 @@ int urma_register_provider_ops(urma_provider_ops_t *provider_ops)
         return -ENOMEM;
     }
     driver->ops = provider_ops;
+    driver->register_seg_dmabuf = register_seg_dmabuf;
     ub_list_push_back(&g_driver_list, &driver->node);
     URMA_LOG_INFO("%s ops registered successfully.\n", provider_ops->name);
     return 0;
+}
+
+int urma_register_provider_ops(urma_provider_ops_t *provider_ops)
+{
+    return urma_register_provider_ops_dmabuf(provider_ops, NULL);
 }
 
 int urma_unregister_provider_ops(urma_provider_ops_t *provider_ops)

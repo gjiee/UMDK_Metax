@@ -98,6 +98,7 @@ struct udma_u_context {
 	uint32_t		jfr_sge;
 	bool			sq_reserved;
 	bool			sva_sep_mode_en;
+	bool			dmabuf_reg_v1;
 	uint32_t		ccu_jetty_start_id;
 	uint32_t		ccu_jetty_max_cnt;
 	bool			hugepage_enable;

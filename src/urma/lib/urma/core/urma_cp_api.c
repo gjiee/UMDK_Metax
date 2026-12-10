@@ -2760,44 +2760,83 @@ static bool urma_check_seg_cfg(urma_transport_type_t transport_type, urma_seg_cf
     return true;
 }
 
-urma_target_seg_t *urma_register_seg(urma_context_t *ctx, urma_seg_cfg_t *seg_cfg)
+static urma_target_seg_t *urma_register_seg_common(urma_context_t *ctx, urma_seg_cfg_t *seg_cfg,
+    int dmabuf_fd, uint64_t offset)
 {
-    urma_target_seg_t *seg = NULL;
     urma_ops_t *ops = NULL;
-    if (ctx == NULL || seg_cfg == NULL || seg_cfg->va == 0) {
+    urma_register_seg_dmabuf_cb_t register_dmabuf = NULL;
+    if (ctx == NULL || seg_cfg == NULL || seg_cfg->va == 0 ||
+        ctx->dev == NULL || ctx->dev->sysfs_dev == NULL) {
         URMA_LOG_ERR("Invalid parameter.\n");
         errno = EINVAL;
         return NULL;
     }
-    URMA_CHECK_OP_INVALID_RETURN_POINTER(ctx, ops, register_seg);
+    if (dmabuf_fd >= 0) {
+        urma_driver_t *driver = ctx->dev->sysfs_dev->driver;
+        if (driver == NULL || driver->register_seg_dmabuf == NULL) {
+            errno = EOPNOTSUPP;
+            return NULL;
+        }
+        register_dmabuf = driver->register_seg_dmabuf;
+    } else {
+        URMA_CHECK_OP_INVALID_RETURN_POINTER(ctx, ops, register_seg);
+    }
     if (!urma_check_seg_cfg(ctx->dev->type, seg_cfg)) {
         errno = EINVAL;
         return NULL;
     }
-    urma_seg_cfg_t tmp_cfg = *seg_cfg; // The const variable cannot be directly modified.
-    if (seg_cfg->flag.bs.token_id_valid == URMA_TOKEN_ID_INVALID && ctx->dev->type == URMA_TRANSPORT_UB) {
+
+    urma_seg_cfg_t tmp_cfg = *seg_cfg;
+    bool own_token = seg_cfg->flag.bs.token_id_valid == URMA_TOKEN_ID_INVALID &&
+        ctx->dev->type == URMA_TRANSPORT_UB;
+    if (own_token) {
         tmp_cfg.token_id = urma_alloc_token_id(ctx);
         if (tmp_cfg.token_id == NULL) {
             return NULL;
         }
-        tmp_cfg.flag.bs.token_id_valid = URMA_TOKEN_ID_VALID; // If not set, ubcore verification fails.
+        tmp_cfg.flag.bs.token_id_valid = URMA_TOKEN_ID_VALID;
     }
-    seg = ops->register_seg(ctx, &tmp_cfg);
+
+    urma_target_seg_t *seg = register_dmabuf != NULL ?
+        register_dmabuf(ctx, &tmp_cfg, dmabuf_fd, offset) : ops->register_seg(ctx, &tmp_cfg);
     if (seg == NULL) {
-        if (seg_cfg->flag.bs.token_id_valid == URMA_TOKEN_ID_INVALID && ctx->dev->type == URMA_TRANSPORT_UB) {
+        int saved_errno = errno;
+        if (own_token) {
             (void)urma_free_token_id(tmp_cfg.token_id);
         }
         URMA_LOG_ERR("[DRV_ERR]register seg failed, dev_name=%s, eid_idx=%u.\n",
             ctx->dev->name, ctx->eid_index);
+        errno = saved_errno;
         return NULL;
     }
+
     seg->seg.attr.bs.user_token_id = seg_cfg->flag.bs.token_id_valid;
     atomic_fetch_add(&seg->urma_ctx->ref.atomic_cnt, 1);
-
     if (ctx->dev->type == URMA_TRANSPORT_UB && seg->token_id != NULL) {
         atomic_fetch_add(&seg->token_id->ref.atomic_cnt, 1);
     }
     return seg;
+}
+
+urma_target_seg_t *urma_register_seg(urma_context_t *ctx, urma_seg_cfg_t *seg_cfg)
+{
+    return urma_register_seg_common(ctx, seg_cfg, -1, 0);
+}
+
+urma_target_seg_t *urma_register_seg_dmabuf(urma_context_t *ctx, urma_seg_cfg_t *seg_cfg,
+    int dmabuf_fd, uint64_t offset)
+{
+    if (dmabuf_fd < 0) {
+        errno = EBADF;
+        return NULL;
+    }
+    if (seg_cfg == NULL || seg_cfg->len == 0 || seg_cfg->flag.bs.non_pin ||
+        offset > UINT64_MAX - seg_cfg->len ||
+        seg_cfg->va > UINT64_MAX - seg_cfg->len) {
+        errno = EINVAL;
+        return NULL;
+    }
+    return urma_register_seg_common(ctx, seg_cfg, dmabuf_fd, offset);
 }
 
 urma_status_t urma_unregister_seg(urma_target_seg_t *target_seg)

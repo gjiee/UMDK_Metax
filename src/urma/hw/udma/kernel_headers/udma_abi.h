@@ -105,6 +105,9 @@ struct udma_create_jfc_ucmd {
 	__u32 rsv1;
 };
 
+/* DMA-BUF registration v1 is advertised in udma_create_ctx_resp.rsv1. */
+#define UDMA_DMABUF_REG_V1 0x55424401U
+
 struct udma_create_ctx_resp {
 	__u32 cqe_size : 8;
 	__u32 dwqe_enable : 1;
