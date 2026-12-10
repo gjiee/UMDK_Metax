@@ -308,3 +308,50 @@ int perftest_metax_memcpy_h2d(void *dev, const void *host, size_t n)
     }
     return 0;
 }
+
+#ifdef PERFTEST_ENABLE_MACA_DMABUF
+int perftest_maca_export_range_native(void *entry, void *allocation, size_t size, int *fd);
+
+static void *metax_dmabuf_export_entry(void)
+{
+    if (perftest_metax_loader_init() != 0) {
+        return NULL;
+    }
+    return dlsym(g_lib, "mcMemGetHandleForAddressRange");
+}
+#endif
+
+bool perftest_metax_dmabuf_export_available(void)
+{
+#ifdef PERFTEST_ENABLE_MACA_DMABUF
+    return metax_dmabuf_export_entry() != NULL;
+#else
+    return false;
+#endif
+}
+
+int perftest_metax_export_dmabuf(void *dptr, size_t size, int *out_fd)
+{
+    if (dptr == NULL || size == 0 || out_fd == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    *out_fd = -1;
+#ifdef PERFTEST_ENABLE_MACA_DMABUF
+    void *entry = metax_dmabuf_export_entry();
+    if (entry != NULL) {
+        int fd = -1;
+        int rc = perftest_maca_export_range_native(entry, dptr, size, &fd);
+        if (rc != MC_SUCCESS || fd < 0) {
+            MX_LOG("mcMemGetHandleForAddressRange rc=%d fd=%d size=%zu", rc, fd, size);
+            errno = EIO;
+            return -1;
+        }
+        *out_fd = fd;
+        return 0;
+    }
+#endif
+    MX_LOG("native DMA-BUF export unavailable; check MACA SDK build and runtime");
+    errno = EOPNOTSUPP;
+    return -1;
+}

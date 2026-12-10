@@ -49,6 +49,19 @@ target_link_libraries(urma_perftest
         dl
 )
 
+
+set(PERFTEST_MACA_DMABUF_INCLUDE_DIR "" CACHE PATH
+    "MACA SDK include directory for native DMA-BUF export")
+if(PERFTEST_MACA_DMABUF_INCLUDE_DIR)
+    if(NOT EXISTS "${PERFTEST_MACA_DMABUF_INCLUDE_DIR}/mcr/mc_runtime_api.h")
+        message(FATAL_ERROR "PERFTEST_MACA_DMABUF_INCLUDE_DIR must contain mcr/mc_runtime_api.h")
+    endif()
+    target_sources(urma_perftest PRIVATE perftest_metax_dmabuf_native.cpp)
+    target_include_directories(urma_perftest PRIVATE "${PERFTEST_MACA_DMABUF_INCLUDE_DIR}")
+    target_compile_definitions(urma_perftest PRIVATE PERFTEST_ENABLE_MACA_DMABUF=1)
+    set_target_properties(urma_perftest PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+endif()
+
 install(TARGETS urma_perftest
     DESTINATION /usr/bin
 )

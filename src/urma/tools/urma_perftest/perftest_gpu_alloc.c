@@ -317,7 +317,20 @@ static int try_alloc_metax(size_t size, size_t alignment,
     void *dptr = NULL;
     size_t alloc_size = align_up_size(size, PERFTEST_METAX_SEG_ALIGN);
 
+    bool export_dmabuf = g_gpu_mode == PERFTEST_GPU_MODE_DMABUF;
+    size_t export_alignment = 0;
+    int fd = -1;
+
     (void)alignment;
+    if (export_dmabuf) {
+        long page_size = sysconf(_SC_PAGESIZE);
+        if (page_size <= 0 || (size_t)page_size > SIZE_MAX - size) {
+            errno = EINVAL;
+            return -1;
+        }
+        export_alignment = (size_t)page_size;
+        alloc_size = align_up_size(size, export_alignment);
+    }
 
     if (forced_fail(PERFTEST_GPU_ALLOC_METAX)) {
         GA_LOG("forced fail by test mask");
@@ -336,14 +349,26 @@ static int try_alloc_metax(size_t size, size_t alignment,
         return -1;
     }
 
+    if (export_dmabuf &&
+        ((uintptr_t)dptr % export_alignment != 0 ||
+         perftest_metax_export_dmabuf(dptr, alloc_size, &fd) != 0)) {
+        GA_LOG("FAIL: cannot export MACA DMA-BUF (ptr=%p size=%zu)", dptr, alloc_size);
+        (void)perftest_metax_mem_free(dptr);
+        return -1;
+    }
+
     memset(out, 0, sizeof(*out));
     out->addr = dptr;
     out->gpu_ptr = dptr;
     out->size = alloc_size;
-    out->dmabuf_fd = -1;
+    out->dmabuf_fd = fd;
+    out->dmabuf_offset = 0;
     out->strategy = PERFTEST_GPU_ALLOC_METAX;
     out->runtime = PERFTEST_GPU_RUNTIME_MACA;
-    if (setup_cpu_flag_access(out) != 0) {
+    if ((export_dmabuf ? alloc_cpu_flag_scratch(out) : setup_cpu_flag_access(out)) != 0) {
+        if (fd >= 0) {
+            close(fd);
+        }
         (void)perftest_metax_mem_free(dptr);
         memset(out, 0, sizeof(*out));
         return -1;
@@ -468,9 +493,16 @@ int perftest_gpu_runtime_from_string(const char *s, perftest_gpu_runtime_t *out)
 int perftest_gpu_configure(perftest_gpu_mode_t mode, perftest_gpu_runtime_t runtime, int dev_id)
 {
     if (mode == PERFTEST_GPU_MODE_DMABUF) {
-        GA_LOG("--gpu-mode=dmabuf is unavailable: URMA DMA-BUF FD import is not implemented");
-        errno = EOPNOTSUPP;
-        return -1;
+        if (runtime != PERFTEST_GPU_RUNTIME_MACA) {
+            GA_LOG("--gpu-mode=dmabuf requires --gpu-runtime=maca");
+            errno = EOPNOTSUPP;
+            return -1;
+        }
+        if (!perftest_metax_dmabuf_export_available()) {
+            GA_LOG("MACA DMA-BUF export unavailable; check SDK build and runtime");
+            errno = EOPNOTSUPP;
+            return -1;
+        }
     }
     if ((unsigned)mode >= sizeof(g_mode_names) / sizeof(g_mode_names[0]) ||
         (unsigned)runtime >= sizeof(g_gpu_runtimes) / sizeof(g_gpu_runtimes[0]) || dev_id < 0) {
@@ -531,6 +563,8 @@ int perftest_gpu_alloc_buffer(size_t size, size_t alignment,
            size, alignment, perftest_gpu_mode_name(g_gpu_mode), g_force_fail_mask);
 
     switch (g_gpu_mode) {
+        case PERFTEST_GPU_MODE_DMABUF:
+            return try_alloc_metax(size, alignment, out);
         case PERFTEST_GPU_MODE_DIRECT:
             if (try_alloc_gdr(size, alignment, out) == 0) {
                 GA_LOG("DONE via %s",
@@ -678,7 +712,8 @@ perftest_gpu_registration_t perftest_gpu_describe_registration(const perftest_gp
     };
 
     if (registration.device_va) {
-        registration.mode = PERFTEST_GPU_MODE_PEERMEM;
+        registration.mode = buf->strategy == PERFTEST_GPU_ALLOC_METAX && buf->dmabuf_fd >= 0
+            ? PERFTEST_GPU_MODE_DMABUF : PERFTEST_GPU_MODE_PEERMEM;
     } else if (buf != NULL && buf->strategy == PERFTEST_GPU_ALLOC_HOST_PROXY) {
         registration.mode = g_gpu_mode;
     }
@@ -791,6 +826,9 @@ void perftest_gpu_free_buffer(perftest_gpu_buffer_t *buf)
             }
             break;
         case PERFTEST_GPU_ALLOC_METAX:
+            if (buf->dmabuf_fd >= 0) {
+                close(buf->dmabuf_fd);
+            }
             (void)perftest_metax_mem_free(buf->gpu_ptr);
             break;
         case PERFTEST_GPU_ALLOC_HOST_PROXY:

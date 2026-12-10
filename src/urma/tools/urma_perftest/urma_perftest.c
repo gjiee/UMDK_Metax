@@ -189,6 +189,12 @@ int main(int argc, char *argv[])
         goto clean_cfg;
     }
 
+    if (cfg.gpu_mode == PERFTEST_GPU_MODE_DMABUF && !perftest_cmd_is_gpu(cfg.cmd)) {
+        (void)fprintf(stderr, "--gpu-mode=dmabuf requires a *_gpu read or write command\n");
+        ret = -1;
+        goto clean_cfg;
+    }
+
     ret = check_local_cfg(&cfg);
     if (ret != 0) {
         goto clean_cfg;

@@ -155,9 +155,9 @@ int main(int argc, char **argv)
              PERFTEST_GPU_ALLOC_MEMALIGN);
 
     EXPECT(perftest_gpu_configure(PERFTEST_GPU_MODE_DMABUF, PERFTEST_GPU_RUNTIME_CUDA, 0) != 0 &&
-           errno == EOPNOTSUPP, "DMA-BUF should fail until Segment FD import is implemented");
+           errno == EOPNOTSUPP, "CUDA DMA-BUF is unsupported in the MACA build");
     EXPECT(perftest_gpu_configure(PERFTEST_GPU_MODE_DMABUF, PERFTEST_GPU_RUNTIME_MACA, 0) != 0 &&
-           errno == EOPNOTSUPP, "MACA DMA-BUF should fail before allocation as well");
+           errno == EOPNOTSUPP, "the standalone test has no MACA SDK export shim");
     EXPECT(perftest_gpu_configure(PERFTEST_GPU_MODE_PROXY, PERFTEST_GPU_RUNTIME_MACA, 0) != 0,
            "legacy CUDA proxy cannot select the MACA backend");
 
@@ -165,8 +165,12 @@ int main(int argc, char **argv)
         perftest_gpu_buffer_t buf = {
             .strategy = PERFTEST_GPU_ALLOC_METAX,
             .runtime = PERFTEST_GPU_RUNTIME_MACA,
+            .dmabuf_fd = -1,
         };
         check_registration(&buf, true, "metax", PERFTEST_GPU_MODE_PEERMEM);
+        buf.dmabuf_fd = 0;
+        check_registration(&buf, true, "metax", PERFTEST_GPU_MODE_DMABUF);
+        buf.dmabuf_fd = -1;
         buf.strategy = PERFTEST_GPU_ALLOC_GDR;
         buf.runtime = PERFTEST_GPU_RUNTIME_CUDA;
         check_registration(&buf, true, "nvidia", PERFTEST_GPU_MODE_PEERMEM);

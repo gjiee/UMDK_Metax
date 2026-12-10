@@ -203,7 +203,7 @@ default: disable.\n");
     (void)printf("                                proxy      - CUDA + host shadow with timed staging.\n");
     (void)printf("                                proxy_pure - CUDA + host shadow without timed staging.\n");
     (void)printf("                                peermem    - GPU VA registration via CUDA or MACA.\n");
-    (void)printf("                                dmabuf     - reserved for DMA-BUF FD registration.\n");
+    (void)printf("                                dmabuf     - MACA GPU DMA-BUF FD registration.\n");
     (void)printf("  --gpu-runtime={auto|cuda|maca}\n");
     (void)printf("                              Auto selects the only visible GPU runtime for peermem.\n");
     (void)printf("  --gpu-device=<N>            GPU ordinal within that runtime (default: 0).\n");

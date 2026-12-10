@@ -916,7 +916,28 @@ static int register_mem(perftest_context_t *ctx, perftest_config_t *cfg)
             if (ctx->urma_ctx->dev->type == URMA_TRANSPORT_UB) {
                 seg_cfg.token_id = ctx->token_id[j];
             }
-            ctx->local_tseg[j] = urma_register_seg(ctx->urma_ctx, &seg_cfg);
+            if (cfg->gpu_mode == PERFTEST_GPU_MODE_DMABUF) {
+                const perftest_gpu_buffer_t *dmabuf = perftest_ctx_gpu_buf(ctx, cfg, j);
+                if (ctx->urma_ctx->dev->type != URMA_TRANSPORT_UB ||
+                    !perftest_gpu_is_device_va(dmabuf) ||
+                    dmabuf->strategy != PERFTEST_GPU_ALLOC_METAX || dmabuf->dmabuf_fd < 0) {
+                    (void)fprintf(stderr, "MACA DMA-BUF requires a GPU buffer, fd and UB device\n");
+                    goto unregister_seg;
+                }
+                seg_cfg.flag.bs.access = URMA_ACCESS_READ | URMA_ACCESS_WRITE;
+                seg_cfg.len = dmabuf->size;
+                ctx->local_tseg[j] = urma_register_seg_dmabuf(ctx->urma_ctx, &seg_cfg,
+                    dmabuf->dmabuf_fd, dmabuf->dmabuf_offset);
+                if (ctx->local_tseg[j] != NULL) {
+                    (void)fprintf(stderr, "register_mem: jetty=%u memory=gpu vendor=metax "
+                        "mode=dmabuf fd=%d offset=%lu length=%lu\n", j, dmabuf->dmabuf_fd,
+                        (unsigned long)dmabuf->dmabuf_offset, (unsigned long)seg_cfg.len);
+                } else {
+                    (void)fprintf(stderr, "urma_register_seg_dmabuf failed: %s\n", strerror(errno));
+                }
+            } else {
+                ctx->local_tseg[j] = urma_register_seg(ctx->urma_ctx, &seg_cfg);
+            }
         } else {
             ctx->local_tseg[j] = ctx->local_tseg[0];
         }
