@@ -24,6 +24,7 @@
 #include "perftest_resources.h"
 #include "perftest_gpu_alloc.h"
 #include "perftest_cuda_loader.h"
+#include "perftest_metax_loader.h"
 #include "perftest_validation.h"
 
 #define PERFTEST_HALF (2)
@@ -1543,12 +1544,18 @@ static int run_lat_test(perftest_context_t *ctx, perftest_config_t *cfg, void *(
         (void)pthread_create(&args[i].thread_id, NULL, fn, (void *)&args[i]);
     }
 
-    void *thread_ret;
+    int ret = 0;
     for (uint32_t i = 0; i < cfg->pair_num; i++) {
-        (void)pthread_join(args[i].thread_id, &thread_ret);
+        void *thread_ret;
+        if (pthread_join(args[i].thread_id, &thread_ret) != 0 || thread_ret != NULL) {
+            ret = -1;
+        }
     }
 
     free(args);
+    if (ret != 0) {
+        return ret;
+    }
 
     for (uint64_t id = 0; id < cfg->jettys; id++) {
         if (cfg->time_type.bs.iterations == 1) {
@@ -1665,6 +1672,20 @@ int run_read_lat(perftest_context_t *ctx, perftest_config_t *cfg)
     return 0;
 }
 
+static int set_metax_staging_device(void)
+{
+    /* The MACA loader updates process-wide device state during mcSetDevice. */
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    int ret;
+
+    if (pthread_mutex_lock(&lock) != 0) {
+        return -1;
+    }
+    ret = perftest_metax_set_device(perftest_gpu_get_device_id());
+    (void)pthread_mutex_unlock(&lock);
+    return ret;
+}
+
 static void *run_write_lat_duplex(void *arg)
 {
     perftest_thread_arg_t *arg_typed = arg;
@@ -1679,9 +1700,13 @@ static void *run_write_lat_duplex(void *arg)
     uint64_t rid = run_ctx->rid;
     //get GPU proxy memory, gbuf has the GPU memory, local buffer is shadow memory
     perftest_gpu_buffer_t *gbuf = perftest_ctx_gpu_buf(ctx, cfg, id);
-    if (gbuf && (gbuf->strategy == PERFTEST_GPU_ALLOC_HOST_PROXY ||
-                 perftest_gpu_needs_cpu_flag(gbuf)) &&
-        perftest_cuda_is_loaded()) {
+    if (gbuf != NULL && gbuf->proxy_metax) {
+        if (perftest_gpu_proxy_stages() && set_metax_staging_device() != 0) {
+            (void)fprintf(stderr, "Failed to set MetaX device for proxy latency\n");
+            return arg;
+        }
+    } else if (gbuf != NULL && (gbuf->strategy == PERFTEST_GPU_ALLOC_HOST_PROXY ||
+                              perftest_gpu_needs_cpu_flag(gbuf)) && perftest_cuda_is_loaded()) {
         perftest_cuda_set_current_ctx();
     }
 
@@ -1719,7 +1744,8 @@ static void *run_write_lat_duplex(void *arg)
             if (run_ctx->state != END_STATE && gbuf && perftest_gpu_proxy_stages()) {
                 if (perftest_gpu_stage_from_nic_range(gbuf, 0, cfg->size) != 0) {
                     fprintf(stderr, "stage_from_nic failed, id:%u, rcnt:%lu\n", id, rcnt);
-                    goto free_cr;
+                    free(cr);
+                    return arg;
                 }
             }
         }
@@ -1733,7 +1759,8 @@ static void *run_write_lat_duplex(void *arg)
             if (gbuf && perftest_gpu_proxy_stages()) {
                 if (perftest_gpu_stage_to_nic_range(gbuf, ctx->buf_size, cfg->size) != 0) {
                     fprintf(stderr, "stage_to_nic failed, id:%u, scnt:%lu\n", id, scnt);
-                    goto free_cr;
+                    free(cr);
+                    return arg;
                 }
             }
             if (write_lat_store_flag(gbuf, gpu_post_va, post_buf,
@@ -2205,6 +2232,14 @@ int run_atomic_lat(perftest_context_t *ctx, perftest_config_t *cfg)
     return run_read_lat(ctx, cfg);
 }
 
+static int set_proxy_staging_device(void)
+{
+    if (perftest_metax_is_loaded()) {
+        return set_metax_staging_device();
+    }
+    return perftest_cuda_set_current_ctx();
+}
+
 static int run_once_bw(perftest_context_t *ctx, perftest_config_t *cfg)
 {
     uint64_t tot_scnt = 0;
@@ -2225,8 +2260,8 @@ static int run_once_bw(perftest_context_t *ctx, perftest_config_t *cfg)
         return -1;
     }
 
-    if (perftest_gpu_proxy_stages() && perftest_cuda_set_current_ctx() != 0) {
-        (void)fprintf(stderr, "Failed to set CUDA ctx for proxy BW staging\n");
+    if (perftest_gpu_proxy_stages() && set_proxy_staging_device() != 0) {
+        (void)fprintf(stderr, "Failed to set GPU device for proxy BW staging\n");
         free(cr);
         return -1;
     }
@@ -2691,8 +2726,8 @@ static int run_once_bi_bw(perftest_context_t *ctx, perftest_config_t *cfg)
         posted_per_jetty[i] = (uint32_t)run_ctx->rposted;
     }
 
-    if (perftest_gpu_proxy_stages() && perftest_cuda_set_current_ctx() != 0) {
-        (void)fprintf(stderr, "Failed to set CUDA ctx for proxy BW staging\n");
+    if (perftest_gpu_proxy_stages() && set_proxy_staging_device() != 0) {
+        (void)fprintf(stderr, "Failed to set GPU device for proxy BW staging\n");
         ret = -1;
         goto cleaning;
     }
@@ -3172,8 +3207,8 @@ static int run_once_bw_infinite(perftest_context_t *ctx, perftest_config_t *cfg)
     cfg->iters = 0;
     cfg->last_iters = 0;
 
-    if (perftest_gpu_proxy_stages() && perftest_cuda_set_current_ctx() != 0) {
-        (void)fprintf(stderr, "Failed to set CUDA ctx for proxy BW staging\n");
+    if (perftest_gpu_proxy_stages() && set_proxy_staging_device() != 0) {
+        (void)fprintf(stderr, "Failed to set GPU device for proxy BW staging\n");
         g_perftest_ctx->infinite_print = false;
         (void)pthread_join(print_thread, NULL);
         free(cr);

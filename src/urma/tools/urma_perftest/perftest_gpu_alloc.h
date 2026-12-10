@@ -50,6 +50,7 @@ typedef struct perftest_gpu_buffer {
     void                          *bar_cpu_base;   /* CPU VA for gpu_ptr, or NULL */
     size_t                         bar_map_size;
     unsigned long                  bar_mh;
+    int                            proxy_metax;     /* host proxy GPU allocation backend */
     perftest_gpu_alloc_strategy_t  strategy;
 } perftest_gpu_buffer_t;
 

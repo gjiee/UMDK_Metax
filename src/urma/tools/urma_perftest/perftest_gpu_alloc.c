@@ -385,6 +385,30 @@ static int try_alloc_host_proxy(size_t size, size_t alignment,
         return -1;
     }
 
+    const char *backend = getenv("PERFTEST_PROXY_BACKEND");
+    if (backend != NULL && strcmp(backend, "metax") == 0) {
+        if (perftest_metax_loader_init() != 0 ||
+            perftest_metax_set_device(g_gpu_dev_id) != 0 ||
+            perftest_metax_mem_alloc(size, &gpu_ptr) != 0) {
+            GA_LOG("FAIL: MetaX HOST_PROXY GPU allocation");
+            return -1;
+        }
+        if (posix_memalign(&shadow, alignment, size) != 0) {
+            (void)perftest_metax_mem_free(gpu_ptr);
+            GA_LOG("FAIL: MetaX HOST_PROXY shadow allocation");
+            return -1;
+        }
+        memset(shadow, 0, size);
+        memset(out, 0, sizeof(*out));
+        out->addr = shadow;
+        out->gpu_ptr = gpu_ptr;
+        out->size = size;
+        out->dmabuf_fd = -1;
+        out->strategy = PERFTEST_GPU_ALLOC_HOST_PROXY;
+        out->proxy_metax = 1;
+        GA_LOG("OK: MetaX HOST_PROXY gpu_ptr=%p shadow=%p size=%zu", gpu_ptr, shadow, size);
+        return 0;
+    }
     have_cuda = (perftest_cuda_loader_init() == 0);
     sim       = getenv("PERFTEST_GPU_ALLOC_ALLOW_HOST_PROXY_SIM");
 
@@ -538,6 +562,9 @@ int perftest_gpu_stage_to_nic(perftest_gpu_buffer_t *buf, size_t len)
         GA_LOG("FAIL: HOST_PROXY but gpu_ptr/shadow missing");
         return -1;
     }
+    if (buf->proxy_metax) {
+        return perftest_metax_memcpy_d2h(buf->addr, buf->gpu_ptr, len);
+    }
     if (perftest_cuda_is_loaded()) {
         return perftest_cuda_memcpy_d2h(buf->addr, buf->gpu_ptr, len);
     }
@@ -559,6 +586,9 @@ int perftest_gpu_stage_from_nic(perftest_gpu_buffer_t *buf, size_t len)
         GA_LOG("FAIL: HOST_PROXY but gpu_ptr/shadow missing");
         return -1;
     }
+    if (buf->proxy_metax) {
+        return perftest_metax_memcpy_h2d(buf->gpu_ptr, buf->addr, len);
+    }
     if (perftest_cuda_is_loaded()) {
         return perftest_cuda_memcpy_h2d(buf->gpu_ptr, buf->addr, len);
     }
@@ -576,6 +606,10 @@ int perftest_gpu_stage_to_nic_range(perftest_gpu_buffer_t *buf,
         buf->strategy != PERFTEST_GPU_ALLOC_HOST_PROXY)
         return 0;
 
+    if (buf->proxy_metax) {
+        return perftest_metax_memcpy_d2h((char *)buf->addr + off,
+                                         (void *)((uintptr_t)buf->gpu_ptr + off), len);
+    }
     if (perftest_cuda_is_loaded()) {
         return perftest_cuda_memcpy_d2h((char *)buf->addr + off,
                                         (void *)((uintptr_t)buf->gpu_ptr + off),
@@ -596,6 +630,10 @@ int perftest_gpu_stage_from_nic_range(perftest_gpu_buffer_t *buf,
         buf->strategy != PERFTEST_GPU_ALLOC_HOST_PROXY)
         return 0;
 
+    if (buf->proxy_metax) {
+        return perftest_metax_memcpy_h2d((void *)((uintptr_t)buf->gpu_ptr + off),
+                                         (char *)buf->addr + off, len);
+    }
     if (perftest_cuda_is_loaded()) {
         return perftest_cuda_memcpy_h2d((void *)((uintptr_t)buf->gpu_ptr + off),
                                         (char *)buf->addr + off,
@@ -725,7 +763,10 @@ void perftest_gpu_free_buffer(perftest_gpu_buffer_t *buf)
             (void)perftest_metax_mem_free(buf->gpu_ptr);
             break;
         case PERFTEST_GPU_ALLOC_HOST_PROXY:
-            if (perftest_cuda_is_loaded()) {
+            if (buf->proxy_metax) {
+                (void)perftest_metax_mem_free(buf->gpu_ptr);
+                free(buf->addr);
+            } else if (perftest_cuda_is_loaded()) {
                 perftest_cuda_mem_free(buf->gpu_ptr);
                 perftest_cuda_mem_free_host(buf->addr);
             } else {
