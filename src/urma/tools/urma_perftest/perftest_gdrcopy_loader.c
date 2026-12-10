@@ -66,6 +66,13 @@ static int env_disabled(void)
     return (e != NULL && e[0] == '1' && e[1] == '\0');
 }
 
+static int env_allow_maca_gdrapi(void)
+{
+    const char *e = getenv("PERFTEST_ALLOW_MACA_GDRAPI");
+
+    return (e != NULL && e[0] == '1' && e[1] == '\0');
+}
+
 static int gdrapi_is_maca(void *lib, const char *hint)
 {
     struct link_map *map = NULL;
@@ -74,6 +81,9 @@ static int gdrapi_is_maca(void *lib, const char *hint)
     if (lib != NULL && dlinfo(lib, RTLD_DI_LINKMAP, &map) == 0 &&
         map != NULL && map->l_name != NULL && map->l_name[0] != '\0') {
         path = map->l_name;
+    }
+    if (env_allow_maca_gdrapi()) {
+        return 0;
     }
     if (path != NULL &&
         (strstr(path, "metax_lib") != NULL ||
@@ -85,10 +95,35 @@ static int gdrapi_is_maca(void *lib, const char *hint)
     return (lib != NULL && dlsym(lib, "mcMemRemap") != NULL);
 }
 
+/* MACA libgdrapi calls mcMemRemap without a DT_NEEDED entry for libmcruntime. */
+static void preload_mc_runtime(void)
+{
+    static const char *const candidates[] = {
+        "/opt/maca/lib64/libmcruntime.so",
+        "/opt/maca/lib/libmcruntime.so",
+        "libmcruntime.so",
+        NULL,
+    };
+    int i;
+
+    if (!env_allow_maca_gdrapi()) {
+        return;
+    }
+    for (i = 0; candidates[i] != NULL; i++) {
+        void *h = dlopen(candidates[i], RTLD_NOW | RTLD_GLOBAL);
+        if (h != NULL) {
+            GDR_LOG("preloaded %s (mcMemRemap for MACA gdrapi)", candidates[i]);
+            return;
+        }
+    }
+    GDR_LOG("WARN: could not preload libmcruntime; MACA gdrapi will fail");
+}
+
 static void *dlopen_nvidia_gdrapi(const char *path, const char **opened_path)
 {
     void *lib;
 
+    preload_mc_runtime();
     (void)dlerror();
     lib = dlopen(path, RTLD_LAZY);
     if (lib == NULL) {
@@ -291,7 +326,12 @@ int perftest_gdrcopy_map(void *gpu_va, size_t size, void **out_map_raw,
         return -1;
     }
 
-    if (dptr < info.va || dptr + size > info.va + info.mapped_size) {
+    /*
+     * MACA does not populate mapped_size in the NVIDIA gdr_info_v2 layout.
+     * The opt-in MACA path relies on the successful gdr_map call.
+     */
+    if (!env_allow_maca_gdrapi() &&
+        (dptr < info.va || dptr + size > info.va + info.mapped_size)) {
         GDR_LOG("FAIL: dptr=%#llx size=%zu outside mapped [%#llx,+%#llx)",
                 (unsigned long long)dptr, size,
                 (unsigned long long)info.va,
